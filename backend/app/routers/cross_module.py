@@ -4,6 +4,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException
 from app.services import SERVICES, service_for
+from app.store import store
 
 router = APIRouter(prefix="/api/cross", tags=["跨模块协作"])
 
@@ -51,9 +52,65 @@ def eval_to_plan(relic_name: str) -> dict[str, Any]:
         raise HTTPException(404, "必需模块不存在")
     evals = eval_svc.get_evals_by_relic(relic_name) if hasattr(eval_svc,'get_evals_by_relic') else []
     plans = plan_svc.get_plans_by_relic(relic_name) if hasattr(plan_svc,'get_plans_by_relic') else []
+    confirmations = eval_svc.confirmation_for_relic(relic_name)
     return {"relic": relic_name, "evals": evals, "plans": plans,
-            "has_confirmed_eval": any(e.get("status")=="已确认" for e in evals),
+            "confirmations": [confirmation for _, confirmation in confirmations],
+            "has_confirmed_eval": bool(confirmations),
             "has_approved_plan": any(p.get("status")=="已批准" for p in plans)}
+
+
+@router.get("/eval-pending")
+def eval_pending(relic_name: str | None = None) -> dict[str, Any]:
+    """病害评估待办：与方案审批认同一份确认依据，退回补核时指回对应评估。"""
+    eval_svc = service_for("condition_eval")
+    plan_svc = service_for("restoration_plan")
+    if not eval_svc or not plan_svc:
+        raise HTTPException(404, "必需模块不存在")
+    rows = eval_svc.get_evals_by_relic(relic_name) if relic_name else list(store.rows("condition_eval"))
+    pending = []
+    for row in rows:
+        if row.get("status") == "已确认" and eval_svc.active_confirmation(row) is not None:
+            continue
+        latest = max(row.get("confirmations", []), key=lambda item: int(item.get("seq", 0)), default=None)
+        pending.append({
+            "module": "condition_eval",
+            "eval_id": int(row.get("id", 0)),
+            "评估编号": row.get("评估编号"),
+            "文物名称": row.get("文物名称"),
+            "受损程度": row.get("受损程度"),
+            "status": row.get("status"),
+            "reason": (
+                f"确认依据已因{latest.get('invalidated_by')}失效，需重新补充检测并确认"
+                if latest and not latest.get("valid") else "等待确认评估"
+            ),
+            "invalidated_by": latest.get("invalidated_by") if latest else None,
+        })
+    return {"items": pending, "total": len(pending)}
+
+
+@router.get("/approval-receipts/{plan_id}")
+def approval_receipts(plan_id: int) -> dict[str, Any]:
+    """方案审批回执：刷新页面或交接班后据此恢复本次提交的结果。"""
+    plan_svc = service_for("restoration_plan")
+    eval_svc = service_for("condition_eval")
+    if not plan_svc or not hasattr(plan_svc, "get_receipts"):
+        raise HTTPException(404, "修复方案服务不存在或未实现回执")
+    plan = plan_svc.get_entry(plan_id)
+    if plan is None:
+        raise HTTPException(404, f"方案 {plan_id} 不存在或已归档")
+    receipts = plan_svc.get_receipts(plan_id)
+    # 回执冻结审批时看到的评估编号与受损程度；评估后续被补充检测退回只标记回执依据失效，
+    # 不改写回执原文，旁边附上当前评估状态，便于主管回退到对应评估继续办理。
+    views = []
+    for receipt in receipts:
+        view = plan_svc.receipt_view(receipt)
+        eval_row = eval_svc.get_entry(int(view.get("eval_id") or 0)) if eval_svc else None
+        view["eval_status"] = eval_row.get("status") if eval_row else None
+        views.append(view)
+    latest = plan.get("latest_approval_receipt")
+    return {"plan_id": plan_id, "方案编号": plan.get("方案编号"),
+            "items": views, "total": len(views),
+            "latest": plan_svc.receipt_view(latest) if latest else None}
 
 
 @router.get("/plan-to-material/{relic_name}")

@@ -43,6 +43,10 @@ class BaseModuleService:
     def get_entry(self, entry_id: int) -> dict[str, Any] | None:
         return store.find(self.MODULE, entry_id)
 
+    def view_entry(self, entry: dict[str, Any] | None) -> dict[str, Any] | None:
+        """对外输出的条目；需要收敛内部审计字段的模块覆盖此方法。"""
+        return entry
+
     def create_entry(self, values: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
         missing = [
             field for field in self.REQUIRED_FIELDS

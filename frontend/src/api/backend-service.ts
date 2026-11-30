@@ -14,6 +14,12 @@ export async function listEntries(
   return await response.json()
 }
 
+export async function fetchEntry(key: string, id: number): Promise<EntryRow> {
+  const response = await request(`/api/${key}/${id}`)
+  if (!response.ok) throw new Error('业务数据读取失败')
+  return await response.json()
+}
+
 export async function createEntry(
   key: string,
   values: Record<string, string>,
@@ -34,6 +40,35 @@ export async function runAction(
     method: 'POST',
     body: JSON.stringify({ action }),
   })
+  return await response.json()
+}
+
+export type ApprovalReceipt = {
+  receipt_id: string
+  plan_id: number
+  eval_id: number
+  评估编号: string
+  受损程度: string
+  病害程度: string
+  危急: boolean
+  approved_at: string
+  confirmation_valid: boolean
+  status: string
+  return_url: string
+  eval_status?: string | null
+}
+
+export type ApprovalReceipts = {
+  plan_id: number
+  方案编号: string
+  items: ApprovalReceipt[]
+  total: number
+  latest: ApprovalReceipt | null
+}
+
+export async function fetchApprovalReceipts(planId: number): Promise<ApprovalReceipts> {
+  const response = await request(`/api/cross/approval-receipts/${planId}`)
+  if (!response.ok) throw new Error('审批回执读取失败')
   return await response.json()
 }
 

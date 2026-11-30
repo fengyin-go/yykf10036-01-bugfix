@@ -38,7 +38,10 @@ def list_entries(
     }
     items, total = service.list_entries(
         filters=filters, keyword=keyword, status=status, page=page, size=size)
-    return PageResult(items=items, total=total, page=page, size=size)
+    return PageResult(
+        items=[service.view_entry(item) or item for item in items],
+        total=total, page=page, size=size,
+    )
 
 
 @router.get("/{module}/export")
@@ -61,8 +64,9 @@ def export_entries(
     writer = csv.writer(output, lineterminator="\n")
     writer.writerow(["id", *service.LIST_FIELDS, "status"])
     for item in items:
-        values = [item.get("id"), *(item.get(field, "") for field in service.LIST_FIELDS),
-                  item.get("status", "")]
+        view = service.view_entry(item) or item
+        values = [view.get("id"), *(view.get(field, "") for field in service.LIST_FIELDS),
+                  view.get("status", "")]
         writer.writerow([
             "'" + str(value) if str(value or "").startswith(("=", "+", "-", "@")) else value
             for value in values
@@ -79,7 +83,7 @@ def get_entry(module: str, entry_id: int) -> dict[str, Any]:
     entry = service.get_entry(entry_id)
     if entry is None:
         raise HTTPException(status_code=404, detail=f"{service.ENTITY} {entry_id} 不存在或已归档")
-    return entry
+    return service.view_entry(entry) or entry
 
 
 @router.post("/{module}", response_model=ActionResult)
@@ -88,11 +92,24 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
     entry, missing = service.create_entry(payload.values)
     if missing:
         return ActionResult(ok=False, message=f"缺少必填字段：{'、'.join(missing)}")
-    return ActionResult(ok=True, message=f"{service.ENTITY}已登记", entry=entry)
+    return ActionResult(
+        ok=True, message=f"{service.ENTITY}已登记",
+        entry=service.view_entry(entry) if entry else None,
+    )
 
 
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
-    return ActionResult(ok=entry is not None, message=message, entry=entry)
+    outcome = service.run_action(entry_id, payload.action.strip())
+    # 领域服务可以多返回一份审批回执/关联评估，用于页面刷新后恢复本次提交。
+    entry, message = outcome[0], outcome[1]
+    details = outcome[2] if len(outcome) > 2 and isinstance(outcome[2], dict) else {}
+    return ActionResult(
+        ok=entry is not None,
+        message=message,
+        entry=service.view_entry(entry) if entry else None,
+        receipt=details.get("receipt"),
+        related=details.get("related"),
+        duplicate=bool(details.get("duplicate")),
+    )

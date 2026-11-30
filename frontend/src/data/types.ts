@@ -30,6 +30,24 @@ export type PageResult = {
 export type ActionResult = {
   ok: boolean
   message: string
+  receipt?: {
+    receipt_id: string
+    plan_id: number
+    eval_id: number
+    评估编号: string
+    受损程度: string
+    危急: boolean
+    confirmation_valid: boolean
+    status: string
+    return_url: string
+  } | null
+  related?: {
+    eval_id: number | null
+    评估编号: string | null
+    reason: string
+    status?: string
+  } | null
+  duplicate?: boolean
 }
 
 export type OverviewResult = {

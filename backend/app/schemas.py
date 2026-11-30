@@ -19,6 +19,10 @@ class ActionResult(BaseModel):
     ok: bool
     message: str
     entry: dict[str, Any] | None = None
+    # 审批回执与阻塞原因：页面刷新/交接班后仍可据此恢复本次提交的上下文。
+    receipt: dict[str, Any] | None = None
+    related: dict[str, Any] | None = None
+    duplicate: bool = False
 
 
 class EntryPayload(BaseModel):
